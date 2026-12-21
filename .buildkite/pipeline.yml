@@ -1,0 +1,80 @@
+# Buildkite pipeline for gymhero — mirrors the project's GitHub Actions CI
+# (.github/workflows/ci.yaml). Ranks 1-3: tests, type check, lint/format.
+#
+# Agents are hosted Linux amd64 (the project's CI targets ubuntu-24.04). They do
+# not ship the project's pinned toolchain, so every step installs uv 0.12.3 (the
+# version pinned in mise.toml / the GitHub CI) and lets uv provision Python 3.13
+# (pyproject requires-python >=3.13). uv's download cache is persisted via the
+# cluster cache so later builds reuse wheels.
+
+env:
+  UV_CACHE_DIR: ".cache/uv"
+
+steps:
+  - label: ":pytest: tests"
+    key: tests
+    env:
+      ENV: "test"
+      COVERAGE_CORE: "ctrace"
+    command:
+      - curl -LsSf https://astral.sh/uv/0.12.3/install.sh | sh
+      - export PATH="$$HOME/.local/bin:$$PATH"
+      - uv python install 3.13
+      - uv sync --frozen --all-groups
+      # Testcontainers starts a throwaway Postgres via the agent's Docker daemon.
+      - uv run pytest --cov=gymhero --cov-report=term-missing tests/
+    agents:
+      queue: "linux-medium"
+    timeout_in_minutes: 30
+    cache:
+      paths:
+        - ".cache/uv"
+      name: "uv"
+
+  - label: ":mypy: type check"
+    key: typecheck
+    command:
+      - curl -LsSf https://astral.sh/uv/0.12.3/install.sh | sh
+      - export PATH="$$HOME/.local/bin:$$PATH"
+      - uv python install 3.13
+      - uv sync --frozen --all-groups
+      - uv run mypy
+    agents:
+      queue: "linux-small"
+    timeout_in_minutes: 15
+    cache:
+      paths:
+        - ".cache/uv"
+      name: "uv"
+
+  - label: ":ruff: lint"
+    key: lint
+    command:
+      - curl -LsSf https://astral.sh/uv/0.12.3/install.sh | sh
+      - export PATH="$$HOME/.local/bin:$$PATH"
+      - uv python install 3.13
+      - uv sync --frozen --all-groups
+      - uv run ruff check
+    agents:
+      queue: "linux-small"
+    timeout_in_minutes: 10
+    cache:
+      paths:
+        - ".cache/uv"
+      name: "uv"
+
+  - label: ":ruff: format check"
+    key: format
+    command:
+      - curl -LsSf https://astral.sh/uv/0.12.3/install.sh | sh
+      - export PATH="$$HOME/.local/bin:$$PATH"
+      - uv python install 3.13
+      - uv sync --frozen --all-groups
+      - uv run ruff format --check
+    agents:
+      queue: "linux-small"
+    timeout_in_minutes: 10
+    cache:
+      paths:
+        - ".cache/uv"
+      name: "uv"
