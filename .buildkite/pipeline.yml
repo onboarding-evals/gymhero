@@ -1,16 +1,19 @@
 # Buildkite pipeline for gymhero — mirrors the project's GitHub Actions CI
-# (.github/workflows/ci.yaml). Ranks 1-3: tests, type check, lint/format.
+# (.github/workflows/ci.yaml) on Buildkite's hosted agents.
 #
 # Agents are hosted Linux amd64 (the project's CI targets ubuntu-24.04). They do
-# not ship the project's pinned toolchain, so every step installs uv 0.12.3 (the
-# version pinned in mise.toml / the GitHub CI) and lets uv provision Python 3.13
+# not ship the project's pinned toolchain, so every uv step installs uv 0.12.3
+# (pinned in mise.toml / the GitHub CI) and lets uv provision Python 3.13
 # (pyproject requires-python >=3.13). uv's download cache is persisted via the
-# cluster cache so later builds reuse wheels.
+# cluster cache so later builds reuse wheels; UV_LINK_MODE=copy avoids the
+# cross-filesystem hardlink warning between the cache volume and the venv.
 
 env:
   UV_CACHE_DIR: ".cache/uv"
+  UV_LINK_MODE: "copy"
 
 steps:
+  # --- Rank 1: the project's main test suite ------------------------------
   - label: ":pytest: tests"
     key: tests
     env:
@@ -31,6 +34,7 @@ steps:
         - ".cache/uv"
       name: "uv"
 
+  # --- Rank 2: type checking ----------------------------------------------
   - label: ":mypy: type check"
     key: typecheck
     command:
@@ -47,6 +51,7 @@ steps:
         - ".cache/uv"
       name: "uv"
 
+  # --- Rank 3: lint & formatting ------------------------------------------
   - label: ":ruff: lint"
     key: lint
     command:
@@ -74,6 +79,68 @@ steps:
     agents:
       queue: "linux-small"
     timeout_in_minutes: 10
+    cache:
+      paths:
+        - ".cache/uv"
+      name: "uv"
+
+  # --- Rank 4: migrations round-trip against a real Postgres --------------
+  # Mirrors the GitHub `migrations` job: exercises the sync driver (psycopg2)
+  # and proves migrations are reversible. Postgres runs in the agent's Docker.
+  - label: ":postgres: migrations round-trip"
+    key: migrations
+    env:
+      ENV: "test"
+      POSTGRES_HOST: "localhost"
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: "gymhero"
+      POSTGRES_PASSWORD: "gymhero"
+      POSTGRES_DB: "workout"
+    command:
+      - curl -LsSf https://astral.sh/uv/0.12.3/install.sh | sh
+      - export PATH="$$HOME/.local/bin:$$PATH"
+      - docker run -d --name pg -e POSTGRES_USER=gymhero -e POSTGRES_PASSWORD=gymhero -e POSTGRES_DB=workout -p 5432:5432 postgres:16-alpine
+      - |
+        for i in $$(seq 1 30); do
+          if docker exec pg pg_isready -U gymhero -d workout >/dev/null 2>&1; then echo "postgres ready"; break; fi
+          echo "waiting for postgres ($$i)"; sleep 2
+        done
+      - uv python install 3.13
+      - uv sync --frozen --all-groups
+      - uv run alembic upgrade head
+      - uv run alembic downgrade base
+      - uv run alembic upgrade head
+    agents:
+      queue: "linux-small"
+    timeout_in_minutes: 20
+    cache:
+      paths:
+        - ".cache/uv"
+      name: "uv"
+
+  # --- Rank 7: production image build (built, not pushed) -----------------
+  - label: ":docker: image build"
+    key: docker-build
+    env:
+      DOCKER_BUILDKIT: "1"
+    command:
+      - docker build -t gymhero:ci .
+    agents:
+      queue: "linux-medium"
+    timeout_in_minutes: 25
+
+  # --- Rank 7: dependency vulnerability audit -----------------------------
+  - label: ":lock: dependency audit"
+    key: audit
+    command:
+      - curl -LsSf https://astral.sh/uv/0.12.3/install.sh | sh
+      - export PATH="$$HOME/.local/bin:$$PATH"
+      - uv python install 3.13
+      - uv sync --frozen --all-groups
+      - uv run --with pip-audit pip-audit
+    agents:
+      queue: "linux-small"
+    timeout_in_minutes: 15
     cache:
       paths:
         - ".cache/uv"
