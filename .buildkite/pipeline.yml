@@ -1,0 +1,30 @@
+# Buildkite CI for gymhero.
+#
+# Mirrors the checks the project's GitHub Actions workflow runs on pull requests
+# (.github/workflows/ci.yaml): lint + type check, tests, docker build, a
+# migrations round-trip, and a dependency audit. Each step runs on a Buildkite
+# hosted Linux agent (Ubuntu, amd64, Docker available), matching the amd64
+# ubuntu-24.04 GitHub runners. Step logic lives in .buildkite/scripts/*.sh.
+agents:
+  queue: "linux-large"
+
+steps:
+  - label: ":python: lint + type check"
+    key: "lint"
+    command: "bash .buildkite/scripts/lint.sh"
+
+  - label: ":pytest: tests"
+    key: "test"
+    command: "bash .buildkite/scripts/test.sh"
+
+  - label: ":docker: build"
+    key: "build"
+    command: "bash .buildkite/scripts/build.sh"
+
+  - label: ":postgres: migrations round-trip"
+    key: "migrations"
+    command: "bash .buildkite/scripts/migrations.sh"
+
+  - label: ":lock: dependency audit"
+    key: "audit"
+    command: "bash .buildkite/scripts/audit.sh"
