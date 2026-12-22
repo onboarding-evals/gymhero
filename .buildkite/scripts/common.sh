@@ -10,6 +10,12 @@ set -euo pipefail
 # Keep this in lockstep with .github/workflows/ci.yaml and mise.toml.
 UV_VERSION="0.12.3"
 
+# Pin the interpreter to match the GitHub Actions workflow (setup-uv
+# python-version: 3.13) and mise.toml (python = "3.13"). Without this, uv would
+# resolve the newest Python satisfying requires-python (>=3.13), diverging from
+# the version the project's own CI runs on. uv downloads it if absent.
+export UV_PYTHON="3.13"
+
 install_uv() {
   if command -v uv >/dev/null 2>&1 && [ "$(uv --version | awk '{print $2}')" = "${UV_VERSION}" ]; then
     echo "--- :package: uv ${UV_VERSION} already present"
