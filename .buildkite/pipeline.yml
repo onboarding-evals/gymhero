@@ -1,0 +1,49 @@
+# Buildkite CI for gymhero.
+#
+# Mirrors the checks the project runs on pull requests via GitHub Actions
+# (.github/workflows/ci.yaml): lint + type-check, tests, Docker image build,
+# an Alembic migration round-trip, and a dependency vulnerability audit.
+#
+# Runs on Buildkite hosted Linux agents (Ubuntu 22.04, amd64) which provide a
+# working Docker daemon. uv is not preinstalled, so each Python step installs
+# it pinned to the same version the project's GitHub Actions workflow uses.
+env:
+  UV_VERSION: "0.12.3"
+
+steps:
+  - label: ":lint-roller: lint & type-check"
+    key: lint
+    command: .buildkite/scripts/lint.sh
+    agents:
+      queue: linux-large
+
+  - label: ":pytest: tests"
+    key: test
+    command: .buildkite/scripts/test.sh
+    env:
+      ENV: test
+      COVERAGE_CORE: ctrace
+      # Agents are ephemeral and discarded after the job, so testcontainers'
+      # Ryuk reaper is unnecessary; disabling it avoids a reaper container that
+      # can misbehave on the hosted Docker runtime.
+      TESTCONTAINERS_RYUK_DISABLED: "true"
+    agents:
+      queue: linux-large
+
+  - label: ":docker: build image"
+    key: build
+    command: docker build -t gymhero:ci .
+    agents:
+      queue: linux-large
+
+  - label: ":postgres: migrations round-trip"
+    key: migrations
+    command: .buildkite/scripts/migrations.sh
+    agents:
+      queue: linux-large
+
+  - label: ":lock: dependency audit"
+    key: audit
+    command: .buildkite/scripts/audit.sh
+    agents:
+      queue: linux-large
