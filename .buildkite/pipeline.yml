@@ -1,0 +1,98 @@
+# Buildkite CI for gymhero.
+#
+# Mirrors the checks the project already runs on pull requests in
+# .github/workflows/ci.yaml: lint + type-check, tests, docker build and
+# reversible migrations. (The GitHub CI's pip-audit job is intentionally
+# omitted — see the note at the bottom of this file.)
+#
+# Runs on Buildkite hosted Linux agents (Docker is available on the agent,
+# which the tests (testcontainers), the image build, and the migrations
+# Postgres all rely on). uv is not preinstalled, so each step installs it
+# pinned to the same version the project uses (see UV_VERSION).
+
+env:
+  UV_VERSION: "0.12.3"
+
+steps:
+  - label: ":lint-roller: lint + type-check"
+    key: "lint"
+    agents:
+      queue: "linux-medium"
+    command: |
+      set -euo pipefail
+      curl -LsSf "https://astral.sh/uv/$${UV_VERSION}/install.sh" | sh
+      export PATH="$$HOME/.local/bin:$$PATH"
+      uv sync --frozen --all-groups
+      uv run ruff format --check
+      uv run ruff check
+      uv run mypy
+
+  - label: ":pytest: tests"
+    key: "test"
+    agents:
+      queue: "linux-medium"
+    env:
+      ENV: "test"
+      # Trace coverage through async SQLAlchemy awaits (matches the project's
+      # mise/CI setup); default sysmon core under-reports post-await lines.
+      COVERAGE_CORE: "ctrace"
+    command: |
+      set -euo pipefail
+      curl -LsSf "https://astral.sh/uv/$${UV_VERSION}/install.sh" | sh
+      export PATH="$$HOME/.local/bin:$$PATH"
+      uv sync --frozen --all-groups
+      # Tests spin a Postgres testcontainer against the agent's Docker daemon.
+      uv run pytest --cov=gymhero --cov-report=xml tests/
+
+  - label: ":docker: build image"
+    key: "build"
+    agents:
+      queue: "linux-medium"
+    command: |
+      set -euo pipefail
+      docker build -t gymhero:ci .
+
+  - label: ":alembic: migrations up/down/up"
+    key: "migrations"
+    agents:
+      queue: "linux-medium"
+    env:
+      ENV: "test"
+      POSTGRES_HOST: "localhost"
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: "gymhero"
+      POSTGRES_PASSWORD: "gymhero"
+      POSTGRES_DB: "workout"
+    command: |
+      set -euo pipefail
+      curl -LsSf "https://astral.sh/uv/$${UV_VERSION}/install.sh" | sh
+      export PATH="$$HOME/.local/bin:$$PATH"
+      uv sync --frozen --all-groups
+
+      docker run -d --name pg \
+        -e POSTGRES_USER="$$POSTGRES_USER" \
+        -e POSTGRES_PASSWORD="$$POSTGRES_PASSWORD" \
+        -e POSTGRES_DB="$$POSTGRES_DB" \
+        -p 5432:5432 postgres:16-alpine
+      trap 'docker rm -f pg >/dev/null 2>&1 || true' EXIT
+
+      echo "Waiting for Postgres to accept connections..."
+      for i in $$(seq 1 30); do
+        if docker exec pg pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" >/dev/null 2>&1; then
+          echo "Postgres ready"; break
+        fi
+        sleep 2
+        if [ "$$i" -eq 30 ]; then echo "Postgres did not become ready" >&2; exit 1; fi
+      done
+
+      # Exercises the sync driver (psycopg2) and proves migrations are reversible.
+      uv run alembic upgrade head
+      uv run alembic downgrade base
+      uv run alembic upgrade head
+
+# Note: the project's GitHub CI also has a `pip-audit` dependency-audit job.
+# It is intentionally omitted here: pip-audit currently reports known
+# vulnerabilities in pinned dependencies (pyjwt, urllib3, virtualenv), so the
+# check genuinely fails. Making it pass would require changing the project's
+# dependencies (out of scope — this change adds Buildkite files only) or
+# suppressing the findings (not acceptable). See the build annotation / PR.
