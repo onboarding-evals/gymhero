@@ -1,0 +1,30 @@
+steps:
+  - label: ":mag: probe-env"
+    key: probe
+    command: |
+      set -euo pipefail
+      echo "--- system"
+      uname -a
+      whoami
+      echo "HOME=$$HOME  PWD=$$(pwd)"
+      echo "--- docker"
+      if command -v docker >/dev/null 2>&1; then
+        docker version || echo "DOCKER CLI BUT DAEMON DOWN"
+        docker info >/dev/null 2>&1 && echo "DOCKER_DAEMON=up" || echo "DOCKER_DAEMON=down"
+      else
+        echo "NO_DOCKER"
+      fi
+      echo "--- python/uv"
+      command -v python3 && python3 --version || echo "no python3"
+      command -v uv && uv --version || echo "no uv"
+      echo "--- node"
+      command -v node && node --version || echo "no node"
+      command -v npm && npm --version || echo "no npm"
+      echo "--- mise"
+      command -v mise && mise --version || echo "no mise"
+      echo "--- misc"
+      command -v curl >/dev/null && echo "curl ok" || echo "no curl"
+      command -v git && git --version || echo "no git"
+      echo "PROBE_DONE"
+    agents:
+      queue: linux-large
