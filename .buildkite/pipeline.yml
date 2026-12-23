@@ -1,0 +1,25 @@
+steps:
+  - label: ":mag: probe environment"
+    key: "probe"
+    agents:
+      queue: "linux-medium"
+    command: |
+      echo "===== uname ====="
+      uname -a
+      echo "===== whoami ====="
+      whoami
+      echo "===== docker ====="
+      (command -v docker && docker version) || echo "NO DOCKER"
+      echo "===== docker run ====="
+      (docker run --rm hello-world >/dev/null 2>&1 && echo "docker run OK") || echo "docker run FAILED"
+      echo "===== uv ====="
+      (command -v uv && uv --version) || echo "NO UV"
+      echo "===== python ====="
+      (command -v python3 && python3 --version) || echo "NO PYTHON3"
+      echo "===== node ====="
+      (command -v node && node --version) || echo "NO NODE"
+      echo "===== curl/git ====="
+      (command -v curl && curl --version | head -1) || echo "NO CURL"
+      (command -v git && git --version) || echo "NO GIT"
+      echo "===== cpus/mem ====="
+      nproc; free -h || true
